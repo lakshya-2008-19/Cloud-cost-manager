@@ -1,0 +1,6 @@
+{
+  "name": "Enterprise Cloud Cost Optimizer",
+  "description": "Enterprise FinOps dashboard to audit cloud server usage, calculate departmental chargebacks, detect vampire server runtime anomalies, and export itemized CSV invoices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
