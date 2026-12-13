@@ -2,9 +2,14 @@ import type {
   AuditEvaluation,
   BudgetEntry,
   DepartmentChargeback,
+  DepartmentSimulationRow,
   EvaluatedSession,
+  MonthlyProjectionPoint,
   ParsedAuditDataset,
   RateCardEntry,
+  SampleScenarioId,
+  SimulationParams,
+  SimulationResult,
   SkippedRow,
   ValidatedSession,
 } from '../types/audit';
@@ -121,6 +126,7 @@ export function processAuditCsvs(params: {
   rateCardCsv: string;
   budgetsCsv: string;
   datasetLabel?: string;
+  scenarioId?: SampleScenarioId | 'custom';
 }): ParsedAuditDataset {
   const skippedRows: SkippedRow[] = [];
 
@@ -270,6 +276,9 @@ export function processAuditCsvs(params: {
     'minutes',
     'duration_minutes',
   ]);
+  const regionCol = findColumnIndex(usageTable.headers, ['region', 'aws_region', 'zone']);
+  const envCol = findColumnIndex(usageTable.headers, ['environment', 'env', 'stage']);
+  const ownerCol = findColumnIndex(usageTable.headers, ['owner', 'owner_email', 'maintainer']);
 
   if (
     sessionCol === -1 ||
@@ -363,6 +372,19 @@ export function processAuditCsvs(params: {
       continue;
     }
 
+    const region =
+      regionCol !== -1 && row.values[regionCol]?.trim()
+        ? row.values[regionCol].trim()
+        : 'us-east-1';
+    const environment =
+      envCol !== -1 && row.values[envCol]?.trim()
+        ? row.values[envCol].trim()
+        : 'Production';
+    const owner =
+      ownerCol !== -1 && row.values[ownerCol]?.trim()
+        ? row.values[ownerCol].trim()
+        : 'cloud-ops@enterprise.io';
+
     seenSessionIds.add(sessionId);
     validSessions.push({
       rowNumber: row.rowNumber,
@@ -372,11 +394,15 @@ export function processAuditCsvs(params: {
       minutesUsed: parsedMinutes,
       ratePerMin: rateEntry.ratePerMin,
       sessionCost: roundCurrency(parsedMinutes * rateEntry.ratePerMin),
+      region,
+      environment,
+      owner,
     });
   }
 
   return {
     datasetLabel: params.datasetLabel ?? 'Custom Uploaded Audit',
+    scenarioId: params.scenarioId ?? 'custom',
     loadedAt: new Date().toISOString(),
     rawCsvs: {
       usageCsv: params.usageCsv,
@@ -394,7 +420,8 @@ export function processAuditCsvs(params: {
 function buildShutdownRecommendation(
   minutesUsed: number,
   thresholdMinutes: number,
-  serverType: string
+  serverType: string,
+  environment: string
 ): { severity: 'NORMAL' | 'WARNING' | 'CRITICAL'; recommendation: string } {
   if (minutesUsed <= thresholdMinutes) {
     return {
@@ -404,16 +431,27 @@ function buildShutdownRecommendation(
   }
 
   const ratio = thresholdMinutes > 0 ? minutesUsed / thresholdMinutes : 2;
-  if (ratio >= 1.8 || serverType.startsWith('m5.')) {
+  const isNonProd =
+    environment.toLowerCase().includes('staging') ||
+    environment.toLowerCase().includes('dev') ||
+    environment.toLowerCase().includes('sandbox');
+
+  if (
+    ratio >= 1.8 ||
+    serverType.startsWith('m5.') ||
+    serverType.startsWith('c6i.')
+  ) {
     return {
       severity: 'CRITICAL',
-      recommendation: `Terminate idle ${serverType} instance immediately and enforce a ${thresholdMinutes}m auto-stop scheduler.`,
+      recommendation: isNonProd
+        ? `Terminate idle ${environment} ${serverType} immediately and enforce an off-hours ${thresholdMinutes}m auto-stop scheduler.`
+        : `Terminate or downsize idle ${serverType} immediately and enforce a ${thresholdMinutes}m auto-stop scheduler.`,
     };
   }
 
   return {
     severity: 'WARNING',
-    recommendation: `Verify active workload on ${serverType}; enable idle CPU shutdown policy after ${thresholdMinutes}m.`,
+    recommendation: `Verify active workload on ${serverType} (${environment}); enable idle CPU shutdown policy after ${thresholdMinutes}m.`,
   };
 }
 
@@ -443,7 +481,6 @@ export function evaluateAuditDataset(
       ? departmentFilter
       : 'ALL';
 
-  // Evaluate all sessions first
   const allEvaluated: EvaluatedSession[] = dataset.validSessions.map((s) => {
     const isAnomaly = s.minutesUsed > safeThreshold;
     const excessMinutes = isAnomaly ? s.minutesUsed - safeThreshold : 0;
@@ -453,7 +490,8 @@ export function evaluateAuditDataset(
     const { severity, recommendation } = buildShutdownRecommendation(
       s.minutesUsed,
       safeThreshold,
-      s.serverType
+      s.serverType,
+      s.environment
     );
 
     return {
@@ -555,6 +593,240 @@ export function evaluateAuditDataset(
     chargebacks,
     sessions: filteredSessions,
     anomalies,
+  };
+}
+
+/**
+ * Deterministic What-If FinOps Optimization Simulator:
+ * Evaluates auto-stop runtime caps, heavy-tier right-sizing (one step down in rate card),
+ * and compute savings plan discounts across all departments and a 12-month forecast.
+ */
+export function runWhatIfSimulation(
+  dataset: ParsedAuditDataset,
+  params: SimulationParams
+): SimulationResult {
+  const sortedTiers = [...dataset.rateCard].sort(
+    (a, b) => a.ratePerMin - b.ratePerMin
+  );
+  const downsizeRateMap = new Map<string, number>();
+  for (let i = 0; i < sortedTiers.length; i += 1) {
+    const tier = sortedTiers[i];
+    // Right-size the top half of tiers (e.g., m5.xlarge -> t3.large, c6i.2xlarge -> m5.xlarge)
+    if (i >= Math.max(1, sortedTiers.length - 2) && i > 0) {
+      downsizeRateMap.set(tier.serverType, sortedTiers[i - 1].ratePerMin);
+    } else {
+      downsizeRateMap.set(tier.serverType, tier.ratePerMin);
+    }
+  }
+
+  const clampedDiscount = Math.min(
+    50,
+    Math.max(0, Number.isFinite(params.savingsPlanDiscountPct) ? params.savingsPlanDiscountPct : 0)
+  );
+  const clampedCap = Math.max(
+    60,
+    Number.isFinite(params.autoStopMinutes) ? Math.round(params.autoStopMinutes) : DEFAULT_THRESHOLD_MINUTES
+  );
+
+  const budgetLookup = new Map<string, number>();
+  const deptOrder: string[] = [];
+  for (const b of dataset.budgets) {
+    budgetLookup.set(b.clientId, b.monthlyBudget);
+    deptOrder.push(b.clientId);
+  }
+  for (const s of dataset.validSessions) {
+    if (!deptOrder.includes(s.clientId)) {
+      deptOrder.push(s.clientId);
+    }
+  }
+
+  let autoStopSavings = 0;
+  let rightSizingSavings = 0;
+  let savingsPlanSavings = 0;
+
+  const deptBaseline = new Map<string, number>();
+  const deptProjected = new Map<string, number>();
+
+  for (const s of dataset.validSessions) {
+    const baseCost = s.sessionCost;
+    deptBaseline.set(s.clientId, (deptBaseline.get(s.clientId) ?? 0) + baseCost);
+
+    const cappedMinutes = params.enforceAutoStopCap
+      ? Math.min(s.minutesUsed, clampedCap)
+      : s.minutesUsed;
+    const costAfterCap = roundCurrency(cappedMinutes * s.ratePerMin);
+    autoStopSavings += Math.max(0, baseCost - costAfterCap);
+
+    const effectiveRate = params.rightSizeHeavyTiers
+      ? (downsizeRateMap.get(s.serverType) ?? s.ratePerMin)
+      : s.ratePerMin;
+    const costAfterRightSize = roundCurrency(cappedMinutes * effectiveRate);
+    rightSizingSavings += Math.max(0, costAfterCap - costAfterRightSize);
+
+    const finalCost = roundCurrency(
+      costAfterRightSize * (1 - clampedDiscount / 100)
+    );
+    savingsPlanSavings += Math.max(0, costAfterRightSize - finalCost);
+
+    deptProjected.set(
+      s.clientId,
+      (deptProjected.get(s.clientId) ?? 0) + finalCost
+    );
+  }
+
+  const departmentRows: DepartmentSimulationRow[] = deptOrder.map((clientId) => {
+    const hasBudget = budgetLookup.has(clientId);
+    const monthlyBudget = budgetLookup.get(clientId) ?? 0;
+    const baselineSpend = roundCurrency(deptBaseline.get(clientId) ?? 0);
+    const projectedSpend = roundCurrency(deptProjected.get(clientId) ?? 0);
+    const savings = roundCurrency(Math.max(0, baselineSpend - projectedSpend));
+
+    const baselineStatus = !hasBudget
+      ? 'NO_BUDGET'
+      : baselineSpend > monthlyBudget
+        ? 'OVER_BUDGET'
+        : 'WITHIN_BUDGET';
+    const projectedStatus = !hasBudget
+      ? 'NO_BUDGET'
+      : projectedSpend > monthlyBudget
+        ? 'OVER_BUDGET'
+        : 'WITHIN_BUDGET';
+
+    return {
+      clientId,
+      monthlyBudget,
+      baselineSpend,
+      projectedSpend,
+      savings,
+      baselineStatus,
+      projectedStatus,
+      rescuedFromOverrun:
+        baselineStatus === 'OVER_BUDGET' && projectedStatus === 'WITHIN_BUDGET',
+    };
+  });
+
+  const baselineMonthlySpend = roundCurrency(
+    departmentRows.reduce((acc, r) => acc + r.baselineSpend, 0)
+  );
+  const projectedMonthlySpend = roundCurrency(
+    departmentRows.reduce((acc, r) => acc + r.projectedSpend, 0)
+  );
+  const monthlySavings = roundCurrency(
+    Math.max(0, baselineMonthlySpend - projectedMonthlySpend)
+  );
+  const annualizedSavings = roundCurrency(monthlySavings * 12);
+  const savingsPct =
+    baselineMonthlySpend > 0
+      ? Math.round((monthlySavings / baselineMonthlySpend) * 1000) / 10
+      : 0;
+
+  const baselineOverrunCount = departmentRows.filter(
+    (r) => r.baselineStatus === 'OVER_BUDGET'
+  ).length;
+  const projectedOverrunCount = departmentRows.filter(
+    (r) => r.projectedStatus === 'OVER_BUDGET'
+  ).length;
+  const rescuedDepartments = departmentRows
+    .filter((r) => r.rescuedFromOverrun)
+    .map((r) => r.clientId);
+
+  const monthLabels = [
+    'M1',
+    'M2',
+    'M3',
+    'M4',
+    'M5',
+    'M6',
+    'M7',
+    'M8',
+    'M9',
+    'M10',
+    'M11',
+    'M12',
+  ];
+  const twelveMonthForecast: MonthlyProjectionPoint[] = monthLabels.map(
+    (label, idx) => {
+      const m = idx + 1;
+      const cumulativeBaseline = roundCurrency(baselineMonthlySpend * m);
+      const cumulativeProjected = roundCurrency(projectedMonthlySpend * m);
+      return {
+        month: m,
+        label,
+        cumulativeBaseline,
+        cumulativeProjected,
+        cumulativeSavings: roundCurrency(
+          Math.max(0, cumulativeBaseline - cumulativeProjected)
+        ),
+      };
+    }
+  );
+
+  return {
+    baselineMonthlySpend,
+    projectedMonthlySpend,
+    monthlySavings,
+    annualizedSavings,
+    savingsPct,
+    autoStopSavings: roundCurrency(autoStopSavings),
+    rightSizingSavings: roundCurrency(rightSizingSavings),
+    savingsPlanSavings: roundCurrency(savingsPlanSavings),
+    baselineOverrunCount,
+    projectedOverrunCount,
+    rescuedDepartments,
+    departmentRows,
+    twelveMonthForecast,
+  };
+}
+
+export function buildRemediationRunbook(
+  targetAnomalies: EvaluatedSession[],
+  thresholdMinutes: number
+): { cliScript: string; jsonPlan: string } {
+  const lines = [
+    '#!/usr/bin/env bash',
+    `# Enterprise Cloud Cost Optimizer — Automated Vampire Server Remediation`,
+    `# Policy Threshold: ${thresholdMinutes} min | Targets: ${targetAnomalies.length} session(s)`,
+    '',
+  ];
+
+  for (const item of targetAnomalies) {
+    lines.push(
+      `# ${item.sessionId} (${item.clientId} · ${item.serverType} · ${item.environment} · Est. Waste $${item.estimatedWaste.toFixed(2)})`
+    );
+    lines.push(
+      `aws ec2 stop-instances --region ${item.region} --instance-ids i-${item.sessionId.toLowerCase()} --dry-run`
+    );
+    lines.push(
+      `aws events put-rule --region ${item.region} --name "finops-autostop-${item.sessionId.toLowerCase()}" --schedule-expression "rate(${thresholdMinutes} minutes)"`
+    );
+    lines.push('');
+  }
+
+  const planObj = {
+    generatedAt: new Date().toISOString(),
+    policyThresholdMinutes: thresholdMinutes,
+    targetCount: targetAnomalies.length,
+    totalEstimatedMonthlyRecoveryUsd: roundCurrency(
+      targetAnomalies.reduce((acc, s) => acc + s.estimatedWaste, 0)
+    ),
+    actions: targetAnomalies.map((s) => ({
+      sessionId: s.sessionId,
+      department: s.clientId,
+      serverType: s.serverType,
+      region: s.region,
+      environment: s.environment,
+      owner: s.owner,
+      minutesUsed: s.minutesUsed,
+      excessMinutes: s.excessMinutes,
+      estimatedWasteUsd: s.estimatedWaste,
+      severity: s.severity,
+      recommendation: s.recommendation,
+    })),
+  };
+
+  return {
+    cliScript: lines.join('\n'),
+    jsonPlan: JSON.stringify(planObj, null, 2),
   };
 }
 

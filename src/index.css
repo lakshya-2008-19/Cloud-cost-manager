@@ -1,16 +1,24 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Geist", system-ui, -apple-system, sans-serif;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    color: #0f172a;
-    background-color: #f8fafc;
+    color: #fafafa;
+    background-color: #09090b;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: #09090b;
+    color: #fafafa;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1, h2, h3, .font-display {
@@ -21,6 +29,46 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Subtle neutral zinc scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #27272a transparent;
+  }
+}
+
+@keyframes finops-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #121214 25%,
+    #18181b 50%,
+    #121214 75%
+  );
+  background-size: 200% 100%;
+  animation: finops-shimmer 1.5s ease-in-out infinite;
+}
+
+/* Matte graphite cards with crisp 1px zinc hairlines (zero blur / zero neon glow) */
+.finops-card {
+  background-color: #121214;
+  border: 1px solid #27272a;
+  transition:
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.finops-card-interactive:hover {
+  border-color: #3f3f46;
+  background-color: #151518;
 }
 
 @media (prefers-reduced-motion: reduce) {

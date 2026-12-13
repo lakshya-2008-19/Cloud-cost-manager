@@ -19,14 +19,14 @@ export function ChargebackTable({
   const totalOver = totalVariance < 0;
 
   return (
-    <div className="h-full bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between">
-      <div>
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+    <div className="h-full finops-card finops-card-interactive rounded-xl overflow-hidden flex flex-col justify-between">
+      <div className="flex-1 min-h-0 flex flex-col">
+        <div className="px-4 py-3 border-b border-[#27272A] bg-[#0D0D0F] flex items-center justify-between gap-3 shrink-0">
           <div>
-            <h2 className="font-display text-base font-bold text-slate-900">
+            <h2 className="font-display text-sm font-semibold text-[#FAFAFA]">
               Departmental Chargeback Summary
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-[#A1A1AA] mt-0.5">
               Monthly allocation, actual audited spend, and budget variance.
             </p>
           </div>
@@ -34,17 +34,17 @@ export function ChargebackTable({
             <button
               type="button"
               onClick={() => onSelectDepartment('ALL')}
-              className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="text-xs font-medium text-[#FAFAFA] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Show All Departments
             </button>
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-auto flex-1 min-h-0">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+              <tr className="border-b border-[#27272A] bg-[#09090B] text-[11px] font-medium text-[#A1A1AA]">
                 <th className="py-2.5 px-4 whitespace-nowrap">Department</th>
                 <th className="py-2.5 px-4 text-right whitespace-nowrap">
                   Monthly Budget
@@ -58,7 +58,7 @@ export function ChargebackTable({
                 <th className="py-2.5 px-4 whitespace-nowrap">Budget Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-[#27272A] text-sm">
               {chargebacks.map((dept) => {
                 const isOver = dept.status === 'OVER_BUDGET';
                 const isSelected = selectedDepartment === dept.clientId;
@@ -68,7 +68,7 @@ export function ChargebackTable({
                   <tr
                     key={dept.clientId}
                     className={`transition-colors ${
-                      isSelected ? 'bg-blue-50/50' : 'hover:bg-slate-50/80'
+                      isSelected ? 'bg-[#18181B]' : 'hover:bg-[#18181B]/70'
                     }`}
                   >
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -77,18 +77,18 @@ export function ChargebackTable({
                         onClick={() =>
                           onSelectDepartment(isSelected ? 'ALL' : dept.clientId)
                         }
-                        className="text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
+                        className="text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAFAFA] rounded"
                       >
-                        <div className="font-mono font-semibold text-slate-900 group-hover:text-blue-700">
+                        <div className="font-mono font-semibold text-[#FAFAFA] group-hover:text-[#A3E635] transition-colors">
                           {dept.clientId}
                         </div>
-                        <div className="text-xs text-slate-500">
+                        <div className="text-xs text-[#A1A1AA]">
                           {dept.sessionCount}{' '}
                           {dept.sessionCount === 1 ? 'session' : 'sessions'}
                           {dept.anomalyCount > 0 && (
                             <>
                               <span aria-hidden="true"> · </span>
-                              <span className="text-amber-700 font-medium">
+                              <span className="text-[#F97316] font-medium">
                                 {dept.anomalyCount} spike
                                 {dept.anomalyCount === 1 ? '' : 's'}
                               </span>
@@ -98,24 +98,24 @@ export function ChargebackTable({
                       </button>
                     </td>
 
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#A1A1AA] whitespace-nowrap">
                       {formatCurrency(dept.monthlyBudget)}
                     </td>
 
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="font-mono tabular-nums font-semibold text-slate-900">
+                      <div className="font-mono tabular-nums font-semibold text-[#FAFAFA]">
                         {formatCurrency(dept.actualSpend)}
                       </div>
                       <div className="mt-1 flex items-center justify-end gap-2">
-                        <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div className="w-16 h-1.5 bg-[#27272A] rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
-                              isOver ? 'bg-red-600' : 'bg-emerald-600'
+                              isOver ? 'bg-[#EF4444]' : 'bg-[#22C55E]'
                             }`}
                             style={{ width: `${barPct}%` }}
                           />
                         </div>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                        <span className="text-[11px] font-mono tabular-nums text-[#A1A1AA]">
                           {dept.utilizationPct.toFixed(0)}%
                         </span>
                       </div>
@@ -123,25 +123,25 @@ export function ChargebackTable({
 
                     <td
                       className={`py-3 px-4 text-right font-mono tabular-nums font-medium whitespace-nowrap ${
-                        isOver ? 'text-red-700' : 'text-emerald-700'
+                        isOver ? 'text-[#EF4444]' : 'text-[#22C55E]'
                       }`}
                     >
                       {dept.variance >= 0
                         ? `+${formatCurrency(dept.variance)}`
                         : formatCurrency(dept.variance)}
-                      <div className="text-[11px] font-sans font-normal text-slate-500">
+                      <div className="text-[11px] font-sans font-normal text-[#A1A1AA]">
                         {dept.variance >= 0 ? 'Remaining' : 'Over limit'}
                       </div>
                     </td>
 
                     <td className="py-3 px-4 whitespace-nowrap">
                       {isOver ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-red-100 text-red-800">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-[#450A0A] text-[#EF4444] border border-[#7F1D1D]">
                           <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Over Budget</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-100 text-emerald-800">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-[#052E16] text-[#22C55E] border border-[#14532D]">
                           <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Within Budget</span>
                         </span>
@@ -156,19 +156,19 @@ export function ChargebackTable({
       </div>
 
       {chargebacks.length > 0 && (
-        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-slate-700">
+        <div className="px-4 py-3 border-t border-[#27272A] bg-[#0D0D0F] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <span className="font-medium text-[#A1A1AA]">
             Scope Total ({chargebacks.length}{' '}
             {chargebacks.length === 1 ? 'department' : 'departments'})
           </span>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
-            <span className="text-slate-600">
-              Budget: <strong className="text-slate-900">{formatCurrency(totalBudget)}</strong>
+            <span className="text-[#A1A1AA]">
+              Budget: <strong className="text-[#FAFAFA]">{formatCurrency(totalBudget)}</strong>
             </span>
-            <span className="text-slate-600">
-              Spend: <strong className="text-slate-900">{formatCurrency(totalSpend)}</strong>
+            <span className="text-[#A1A1AA]">
+              Spend: <strong className="text-[#FAFAFA]">{formatCurrency(totalSpend)}</strong>
             </span>
-            <span className={totalOver ? 'text-red-700 font-semibold' : 'text-emerald-700 font-semibold'}>
+            <span className={totalOver ? 'text-[#EF4444] font-semibold' : 'text-[#22C55E] font-semibold'}>
               Net: {totalVariance >= 0 ? `+${formatCurrency(totalVariance)}` : formatCurrency(totalVariance)}
             </span>
           </div>

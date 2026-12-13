@@ -1,202 +1,172 @@
-import express from 'express';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  DEFAULT_THRESHOLD_MINUTES,
-  evaluateAuditDataset,
-  generateInvoicesCsv,
-  processAuditCsvs,
-} from './src/lib/auditEngine';
-import {
-  CSV_TEMPLATES,
-  SAMPLE_BUDGETS_CSV,
-  SAMPLE_RATE_CARD_CSV,
-  SAMPLE_USAGE_LOGS_CSV,
-} from './src/lib/sampleData';
+import express from 'express';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const PYTHON_PORT = Number(process.env.PYTHON_API_PORT) || 8001;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const MAX_PROXY_BODY_BYTES = 2 * 1024 * 1024;
 
-function parseThresholdParam(raw: unknown): number {
-  const num = Number(raw);
-  if (!Number.isFinite(num) || num < 0 || num > 100000) {
-    return DEFAULT_THRESHOLD_MINUTES;
+let pythonProcess: ChildProcess | null = null;
+
+function stopPythonBackend(): void {
+  if (pythonProcess && !pythonProcess.killed) {
+    pythonProcess.kill('SIGTERM');
+    pythonProcess = null;
   }
-  return Math.round(num);
 }
 
-function parseNonEmptyString(raw: unknown): string | null {
-  if (typeof raw !== 'string') {
-    return null;
+function startPythonBackend(): ChildProcess {
+  const scriptPath = path.join(__dirname, 'python', 'app.py');
+  const child = spawn('python3', [scriptPath], {
+    cwd: __dirname,
+    shell: false,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      PORT: String(PYTHON_PORT),
+      API_ONLY: '1',
+      PYTHONUNBUFFERED: '1',
+    },
+  });
+
+  child.on('exit', (code, signal) => {
+    if (signal !== 'SIGTERM' && signal !== 'SIGINT') {
+      console.error(
+        `[server] Python FinOps backend exited unexpectedly (code=${code}, signal=${signal})`
+      );
+    }
+  });
+
+  pythonProcess = child;
+  return child;
+}
+
+async function waitForPythonHealth(timeoutMs = 10000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(`http://127.0.0.1:${PYTHON_PORT}/api/health`);
+      if (resp.ok) {
+        return;
+      }
+    } catch {
+      // Backend still starting up
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? raw : null;
+  throw new Error(
+    `Python FinOps backend did not become ready on port ${PYTHON_PORT} within ${timeoutMs}ms.`
+  );
+}
+
+function proxyApiToPython(req: express.Request, res: express.Response): void {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  let aborted = false;
+
+  req.on('data', (chunk: Buffer) => {
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_PROXY_BODY_BYTES) {
+      aborted = true;
+      if (!res.headersSent) {
+        res.status(413).json({ error: 'Request payload exceeds the 2 MB limit.' });
+      }
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+
+  req.on('end', () => {
+    if (aborted) return;
+    const bodyBuffer = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+
+    const forwardHeaders: http.OutgoingHttpHeaders = {};
+    if (typeof req.headers['content-type'] === 'string') {
+      forwardHeaders['content-type'] = req.headers['content-type'];
+    }
+    if (typeof req.headers.authorization === 'string') {
+      forwardHeaders.authorization = req.headers.authorization;
+    }
+    if (typeof req.headers.accept === 'string') {
+      forwardHeaders.accept = req.headers.accept;
+    }
+    if (bodyBuffer) {
+      forwardHeaders['content-length'] = String(bodyBuffer.length);
+    }
+
+    const proxyReq = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: PYTHON_PORT,
+        path: req.originalUrl,
+        method: req.method,
+        headers: forwardHeaders,
+      },
+      (proxyRes) => {
+        const respChunks: Buffer[] = [];
+        proxyRes.on('data', (c: Buffer) => respChunks.push(c));
+        proxyRes.on('end', () => {
+          const status = proxyRes.statusCode ?? 502;
+          const contentType = proxyRes.headers['content-type'];
+          const contentDisposition = proxyRes.headers['content-disposition'];
+          const cacheControl = proxyRes.headers['cache-control'];
+          const xContentTypeOptions = proxyRes.headers['x-content-type-options'];
+
+          if (contentType) res.setHeader('Content-Type', contentType);
+          if (contentDisposition) {
+            res.setHeader('Content-Disposition', contentDisposition);
+          }
+          if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+          if (xContentTypeOptions) {
+            res.setHeader('X-Content-Type-Options', xContentTypeOptions);
+          }
+          res.status(status).send(Buffer.concat(respChunks));
+        });
+      }
+    );
+
+    proxyReq.on('error', () => {
+      if (!res.headersSent) {
+        res
+          .status(502)
+          .json({ error: 'Python FinOps backend is temporarily unavailable.' });
+      }
+    });
+
+    if (bodyBuffer && bodyBuffer.length > 0) {
+      proxyReq.write(bodyBuffer);
+    }
+    proxyReq.end();
+  });
 }
 
 async function startServer(): Promise<void> {
+  process.on('exit', stopPythonBackend);
+  process.on('SIGINT', () => {
+    stopPythonBackend();
+    process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    stopPythonBackend();
+    process.exit(0);
+  });
+
+  startPythonBackend();
+  await waitForPythonHealth();
+
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '2mb' }));
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
-  });
-
-  app.get('/api/audit/sample', (req, res) => {
-    try {
-      const thresholdMinutes = parseThresholdParam(
-        req.query.threshold ?? DEFAULT_THRESHOLD_MINUTES
-      );
-      const departmentFilter =
-        typeof req.query.department === 'string' && req.query.department.trim()
-          ? req.query.department.trim()
-          : 'ALL';
-
-      const dataset = processAuditCsvs({
-        usageCsv: SAMPLE_USAGE_LOGS_CSV,
-        rateCardCsv: SAMPLE_RATE_CARD_CSV,
-        budgetsCsv: SAMPLE_BUDGETS_CSV,
-        datasetLabel: 'Enterprise Sample Audit (Q4 Billing Cycle)',
-      });
-      const evaluation = evaluateAuditDataset(
-        dataset,
-        thresholdMinutes,
-        departmentFilter
-      );
-      res.json({ dataset, evaluation });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to load sample audit data.';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  app.post('/api/audit/process', (req, res) => {
-    try {
-      const body = req.body as Record<string, unknown> | null;
-      if (!body || typeof body !== 'object') {
-        res.status(400).json({ error: 'Invalid JSON request payload.' });
-        return;
-      }
-
-      const usageCsv = parseNonEmptyString(body.usageCsv);
-      const rateCardCsv = parseNonEmptyString(body.rateCardCsv);
-      const budgetsCsv = parseNonEmptyString(body.budgetsCsv);
-
-      if (!usageCsv || !rateCardCsv || !budgetsCsv) {
-        res.status(400).json({
-          error:
-            'All three CSV datasets (usage_logs.csv, rate_card.csv, budgets.csv) are required.',
-        });
-        return;
-      }
-
-      const datasetLabel =
-        typeof body.datasetLabel === 'string' && body.datasetLabel.trim()
-          ? body.datasetLabel.trim().slice(0, 120)
-          : 'Custom Uploaded CSV Audit';
-      const thresholdMinutes = parseThresholdParam(
-        body.thresholdMinutes ?? DEFAULT_THRESHOLD_MINUTES
-      );
-      const departmentFilter =
-        typeof body.departmentFilter === 'string' && body.departmentFilter.trim()
-          ? body.departmentFilter.trim()
-          : 'ALL';
-
-      const dataset = processAuditCsvs({
-        usageCsv,
-        rateCardCsv,
-        budgetsCsv,
-        datasetLabel,
-      });
-      const evaluation = evaluateAuditDataset(
-        dataset,
-        thresholdMinutes,
-        departmentFilter
-      );
-
-      res.json({ dataset, evaluation });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to process uploaded CSVs.';
-      res.status(400).json({ error: message });
-    }
-  });
-
-  app.post('/api/audit/export', (req, res) => {
-    try {
-      const body = req.body as Record<string, unknown> | null;
-      if (!body || typeof body !== 'object') {
-        res.status(400).json({ error: 'Invalid JSON request payload.' });
-        return;
-      }
-
-      const usageCsv = parseNonEmptyString(body.usageCsv);
-      const rateCardCsv = parseNonEmptyString(body.rateCardCsv);
-      const budgetsCsv = parseNonEmptyString(body.budgetsCsv);
-
-      if (!usageCsv || !rateCardCsv || !budgetsCsv) {
-        res.status(400).json({
-          error: 'Cannot export invoice: audit CSV data is missing.',
-        });
-        return;
-      }
-
-      const thresholdMinutes = parseThresholdParam(
-        body.thresholdMinutes ?? DEFAULT_THRESHOLD_MINUTES
-      );
-      const departmentFilter =
-        typeof body.departmentFilter === 'string' && body.departmentFilter.trim()
-          ? body.departmentFilter.trim()
-          : 'ALL';
-
-      const dataset = processAuditCsvs({
-        usageCsv,
-        rateCardCsv,
-        budgetsCsv,
-      });
-      const evaluation = evaluateAuditDataset(
-        dataset,
-        thresholdMinutes,
-        departmentFilter
-      );
-      const csvOutput = generateInvoicesCsv(evaluation);
-
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader(
-        'Content-Disposition',
-        'attachment; filename="client_invoices.csv"'
-      );
-      res.status(200).send(csvOutput);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to generate invoice CSV.';
-      res.status(400).json({ error: message });
-    }
-  });
-
-  app.get('/api/audit/templates/:type', (req, res) => {
-    const templateType = req.params.type;
-    if (
-      templateType !== 'usage_logs' &&
-      templateType !== 'rate_card' &&
-      templateType !== 'budgets'
-    ) {
-      res.status(404).json({ error: 'Unknown template type.' });
-      return;
-    }
-
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${templateType}.csv"`
-    );
-    res.status(200).send(CSV_TEMPLATES[templateType] + '\r\n');
-  });
+  // Route every /api/* call directly to the Python 3.11 FinOps server
+  app.use('/api', proxyApiToPython);
 
   if (IS_PRODUCTION) {
     const distDir = path.resolve(__dirname, 'dist');
@@ -223,8 +193,14 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Enterprise Cloud Cost Optimizer running on http://0.0.0.0:${PORT}`);
+    console.log(
+      `Enterprise Cloud Cost Optimizer UI host on http://0.0.0.0:${PORT} (proxying /api/* -> Python on :${PYTHON_PORT})`
+    );
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[server] Fatal startup error:', err);
+  stopPythonBackend();
+  process.exit(1);
+});

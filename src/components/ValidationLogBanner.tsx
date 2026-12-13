@@ -26,27 +26,26 @@ export function ValidationLogBanner({
   validCount,
   totalInputRows,
 }: ValidationLogBannerProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
 
   if (skippedRows.length === 0) {
     return (
       <section
         aria-label="Data validation status"
-        className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        className="bg-[#052E16] border border-[#14532D] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
       >
-        <div className="flex items-center gap-2.5 text-sm text-emerald-900">
+        <div className="flex items-center gap-2.5 text-xs text-[#86EFAC]">
           <CheckCircle2
-            className="w-4 h-4 text-emerald-700 shrink-0"
+            className="w-4 h-4 text-[#22C55E] shrink-0"
             aria-hidden="true"
           />
-          <span className="font-semibold">Data Validation Passed</span>
-          <span aria-hidden="true" className="text-emerald-400">
+          <span className="font-semibold text-[#FAFAFA]">Data Validation Passed</span>
+          <span aria-hidden="true" className="text-[#22C55E]/50">
             ·
           </span>
-          <span className="text-emerald-800">
+          <span>
             All <span className="font-mono tabular-nums">{validCount}</span>{' '}
-            usage rows passed schema, uniqueness, and rate-card checks with zero
-            skipped entries.
+            usage rows passed schema, uniqueness, and rate-card checks.
           </span>
         </div>
       </section>
@@ -56,32 +55,29 @@ export function ValidationLogBanner({
   return (
     <section
       aria-label="Data Validation and Skipped Rows Log"
-      className="bg-amber-50/80 border border-amber-200 rounded-xl overflow-hidden"
+      className="bg-[#09090B] border border-[#27272A] rounded-xl overflow-hidden"
     >
-      <div className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-start sm:items-center gap-2.5">
+      <div className="px-4 py-3 bg-[#18181B] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="flex items-start gap-2.5">
           <AlertTriangle
-            className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0"
+            className="w-4 h-4 text-[#F97316] shrink-0 mt-0.5"
             aria-hidden="true"
           />
-          <div className="text-sm">
-            <span className="font-semibold text-amber-950">
+          <div className="text-xs leading-relaxed">
+            <span className="font-semibold text-[#FAFAFA]">
               Data Validation &amp; Skipped Rows Log
             </span>
-            <span aria-hidden="true" className="mx-2 text-amber-400">
-              ·
-            </span>
-            <span className="text-amber-900">
+            <p className="text-[#A1A1AA] mt-0.5">
               Skipped{' '}
-              <strong className="font-mono tabular-nums">
+              <strong className="font-mono tabular-nums text-[#F97316]">
                 {skippedRows.length}
               </strong>{' '}
-              invalid{' '}
-              {skippedRows.length === 1 ? 'row' : 'rows'} out of{' '}
-              <span className="font-mono tabular-nums">{totalInputRows}</span>{' '}
-              input usage records ({validCount} valid rows audited without
-              interruption).
-            </span>
+              invalid {skippedRows.length === 1 ? 'row' : 'rows'} out of{' '}
+              <span className="font-mono tabular-nums text-[#FAFAFA]">
+                {totalInputRows}
+              </span>{' '}
+              input usage records ({validCount} valid rows audited).
+            </p>
           </div>
         </div>
 
@@ -89,12 +85,10 @@ export function ValidationLogBanner({
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-white border border-amber-300 text-amber-900 hover:bg-amber-100/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[#121214] border border-[#27272A] text-[#FAFAFA] hover:border-[#3F3F46] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <span>
-            {expanded
-              ? 'Hide Skipped Rows'
-              : `Inspect Skipped Rows (${skippedRows.length})`}
+            {expanded ? 'Hide Log' : `Inspect (${skippedRows.length})`}
           </span>
           {expanded ? (
             <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -105,47 +99,41 @@ export function ValidationLogBanner({
       </div>
 
       {expanded && (
-        <div className="border-t border-amber-200 bg-white overflow-x-auto">
+        <div className="border-t border-[#27272A] bg-[#09090B] overflow-x-auto max-h-56 overflow-y-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="py-2.5 px-4 whitespace-nowrap">Row #</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Session ID</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Department</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Server Type</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Raw Value</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Category</th>
-                <th className="py-2.5 px-4">Validation Finding</th>
+              <tr className="border-b border-[#27272A] bg-[#121214] text-[11px] font-medium text-[#A1A1AA]">
+                <th className="py-2 px-3 whitespace-nowrap">Row</th>
+                <th className="py-2 px-3 whitespace-nowrap">Session</th>
+                <th className="py-2 px-3 whitespace-nowrap">Tier / Raw</th>
+                <th className="py-2 px-3">Finding</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-[#27272A] text-xs">
               {skippedRows.map((row, idx) => (
                 <tr
                   key={`${row.source}-${row.rowNumber}-${idx}`}
-                  className="hover:bg-slate-50/80"
+                  className="hover:bg-[#18181B]"
                 >
-                  <td className="py-2.5 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                    Line {row.rowNumber}
+                  <td className="py-2 px-3 font-mono tabular-nums text-[#A1A1AA] whitespace-nowrap">
+                    L{row.rowNumber}
                   </td>
-                  <td className="py-2.5 px-4 font-mono text-slate-900 whitespace-nowrap">
+                  <td className="py-2 px-3 font-mono text-[#FAFAFA] whitespace-nowrap">
                     {row.sessionId}
                   </td>
-                  <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
-                    {row.clientId}
+                  <td className="py-2 px-3 whitespace-nowrap">
+                    <div className="font-mono text-[#A1A1AA]">{row.serverType}</div>
+                    <div className="font-mono text-[11px] text-[#EF4444]">
+                      {row.rawMinutes}
+                    </div>
                   </td>
-                  <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
-                    {row.serverType}
-                  </td>
-                  <td className="py-2.5 px-4 font-mono text-red-700 whitespace-nowrap">
-                    {row.rawMinutes}
-                  </td>
-                  <td className="py-2.5 px-4 whitespace-nowrap">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-100 text-amber-900">
+                  <td className="py-2 px-3">
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#431407] text-[#F97316] border border-[#7C2D12]">
                       {REASON_LABELS[row.reasonCode]}
                     </span>
-                  </td>
-                  <td className="py-2.5 px-4 text-slate-700">
-                    {row.reasonMessage}
+                    <div className="text-[11px] text-[#A1A1AA] mt-0.5 leading-snug">
+                      {row.reasonMessage}
+                    </div>
                   </td>
                 </tr>
               ))}

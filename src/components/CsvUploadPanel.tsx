@@ -1,4 +1,9 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,6 +11,8 @@ import {
   FileSpreadsheet,
   Loader2,
   Play,
+  UploadCloud,
+  X,
 } from 'lucide-react';
 import {
   SAMPLE_BUDGETS_CSV,
@@ -58,15 +65,14 @@ export function CsvUploadPanel({
     fileName: currentCsvs ? 'Active budgets.csv' : null,
     content: currentCsvs?.budgetsCsv ?? '',
   });
+  const [draggingSlotId, setDraggingSlotId] = useState<string | null>(null);
   const [auditName, setAuditName] = useState('Custom Uploaded Audit');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const readFileIntoSlot = (
-    e: ChangeEvent<HTMLInputElement>,
+  const loadFileObject = (
+    file: File,
     setter: (next: UploadSlotState) => void
   ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
     setErrorMsg(null);
     const reader = new FileReader();
     reader.onload = () => {
@@ -74,9 +80,33 @@ export function CsvUploadPanel({
       setter({ fileName: file.name, content: text });
     };
     reader.onerror = () => {
-      setErrorMsg(`Could not read ${file.name}. Ensure it is a valid UTF-8 CSV file.`);
+      setErrorMsg(
+        `Could not read ${file.name}. Ensure it is a valid UTF-8 CSV file.`
+      );
     };
     reader.readAsText(file);
+  };
+
+  const readFileIntoSlot = (
+    e: ChangeEvent<HTMLInputElement>,
+    setter: (next: UploadSlotState) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    loadFileObject(file, setter);
+    e.target.value = '';
+  };
+
+  const handleDropIntoSlot = (
+    e: DragEvent<HTMLLabelElement>,
+    setter: (next: UploadSlotState) => void
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggingSlotId(null);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    loadFileObject(file, setter);
   };
 
   const handleLoadTemplateIntoAll = () => {
@@ -131,6 +161,7 @@ export function CsvUploadPanel({
       title: 'usage_logs.csv',
       schema: 'session_id, client_id, server_type, minutes_used',
       templateUrl: '/api/audit/templates/usage_logs',
+      sampleText: SAMPLE_USAGE_LOGS_CSV,
       slot: usageSlot,
       setter: setUsageSlot,
     },
@@ -139,6 +170,7 @@ export function CsvUploadPanel({
       title: 'rate_card.csv',
       schema: 'server_type, rate_per_min',
       templateUrl: '/api/audit/templates/rate_card',
+      sampleText: SAMPLE_RATE_CARD_CSV,
       slot: rateSlot,
       setter: setRateSlot,
     },
@@ -147,6 +179,7 @@ export function CsvUploadPanel({
       title: 'budgets.csv',
       schema: 'client_id, monthly_budget',
       templateUrl: '/api/audit/templates/budgets',
+      sampleText: SAMPLE_BUDGETS_CSV,
       slot: budgetSlot,
       setter: setBudgetSlot,
     },
@@ -155,27 +188,38 @@ export function CsvUploadPanel({
   return (
     <section
       aria-label="Upload custom audit CSV files"
-      className="bg-white border border-slate-200 rounded-xl p-6 space-y-6"
+      className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-100">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">
-            Upload Custom FinOps CSV Files
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Upload your own <span className="font-mono">usage_logs.csv</span>,{' '}
-            <span className="font-mono">rate_card.csv</span>, and{' '}
-            <span className="font-mono">budgets.csv</span> files—or edit raw CSV
-            contents directly before running the fault-tolerant audit engine.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#27272A] shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <label htmlFor="audit-label-input" className="sr-only">
+              Audit Cycle Name
+            </label>
+            <input
+              id="audit-label-input"
+              type="text"
+              value={auditName}
+              onChange={(e) => setAuditName(e.target.value)}
+              maxLength={100}
+              placeholder="Audit Cycle Name"
+              className="px-3 py-1.5 text-sm font-medium bg-[#09090B] border border-[#27272A] text-[#FAFAFA] placeholder:text-[#52525B] rounded-lg w-60 focus-visible:outline-none focus-visible:border-[#FAFAFA]"
+            />
+          </div>
+          <span className="text-xs text-[#A1A1AA] hidden sm:inline">
+            Upload or edit{' '}
+            <span className="font-mono text-[#FAFAFA]">usage_logs.csv</span>,{' '}
+            <span className="font-mono text-[#FAFAFA]">rate_card.csv</span>, and{' '}
+            <span className="font-mono text-[#FAFAFA]">budgets.csv</span>
+          </span>
         </div>
 
         <button
           type="button"
           onClick={handleLoadTemplateIntoAll}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#18181B] border border-[#27272A] text-[#FAFAFA] hover:border-[#3F3F46] hover:bg-[#222226] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+          <FileSpreadsheet className="w-3.5 h-3.5 text-[#A3E635]" aria-hidden="true" />
           <span>Pre-fill with Sample CSVs</span>
         </button>
       </div>
@@ -183,46 +227,37 @@ export function CsvUploadPanel({
       {errorMsg && (
         <div
           role="alert"
-          className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 flex items-start gap-2.5"
+          className="px-3.5 py-2.5 rounded-xl bg-[#450A0A] border border-[#7F1D1D] text-xs text-[#FCA5A5] flex items-start gap-2 shrink-0"
         >
-          <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <AlertCircle
+            className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5"
+            aria-hidden="true"
+          />
           <span>{errorMsg}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <div className="max-w-sm">
-          <label
-            htmlFor="audit-label-input"
-            className="block text-xs font-semibold text-slate-700 mb-1.5"
-          >
-            Audit Label
-          </label>
-          <input
-            id="audit-label-input"
-            type="text"
-            value={auditName}
-            onChange={(e) => setAuditName(e.target.value)}
-            maxLength={100}
-            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <form
+        onSubmit={handleSubmit}
+        className="flex-1 min-h-0 flex flex-col justify-between gap-3.5"
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 flex-1 min-h-0">
           {slots.map((item) => {
             const rowCount = countDataRows(item.slot.content);
             const hasContent = item.slot.content.trim().length > 0;
+            const isDragging = draggingSlotId === item.id;
+
             return (
               <div
                 key={item.id}
-                className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 flex flex-col gap-3"
+                className="finops-card rounded-xl p-3.5 flex flex-col gap-2.5 min-h-0"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h3 className="font-mono text-sm font-semibold text-slate-900">
+                    <h3 className="font-mono text-sm font-semibold text-[#FAFAFA]">
                       {item.title}
                     </h3>
-                    <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                    <p className="text-[11px] font-mono text-[#A1A1AA] mt-0.5">
                       {item.schema}
                     </p>
                   </div>
@@ -230,7 +265,7 @@ export function CsvUploadPanel({
                   <a
                     href={item.templateUrl}
                     download={item.title}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#FAFAFA] hover:text-[#A3E635] transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3 h-3" aria-hidden="true" />
                     <span>Template</span>
@@ -240,9 +275,23 @@ export function CsvUploadPanel({
                 <div>
                   <label
                     htmlFor={item.id}
-                    className="block w-full text-center px-3 py-2 text-xs font-medium rounded-lg border border-dashed border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50/30 transition-colors cursor-pointer"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDraggingSlotId(item.id);
+                    }}
+                    onDragLeave={() => setDraggingSlotId(null)}
+                    onDrop={(e) => handleDropIntoSlot(e, item.setter)}
+                    className={`flex flex-col items-center justify-center gap-1 w-full px-3 py-3.5 text-xs font-medium rounded-lg border border-dashed transition-colors cursor-pointer ${
+                      isDragging
+                        ? 'border-[#A3E635] bg-[#18181B] text-[#A3E635]'
+                        : 'border-[#3F3F46] bg-[#09090B] text-[#A1A1AA] hover:border-[#71717A] hover:text-[#FAFAFA]'
+                    }`}
                   >
-                    Choose {item.title} file
+                    <UploadCloud
+                      className={`w-4 h-4 ${isDragging ? 'text-[#A3E635]' : 'text-[#71717A]'}`}
+                      aria-hidden="true"
+                    />
+                    <span>Drop or browse {item.title}</span>
                   </label>
                   <input
                     id={item.id}
@@ -253,20 +302,49 @@ export function CsvUploadPanel({
                   />
                 </div>
 
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   {hasContent ? (
-                    <span className="inline-flex items-center gap-1.5 text-emerald-700 font-medium truncate">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 text-[#22C55E] font-medium truncate">
+                      <CheckCircle2
+                        className="w-3.5 h-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
                       <span className="truncate">
                         {item.slot.fileName ?? 'Custom CSV'}
                       </span>
                     </span>
                   ) : (
-                    <span className="text-slate-400">No file selected</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        item.setter({
+                          fileName: `default_${item.title}`,
+                          content: item.sampleText,
+                        })
+                      }
+                      className="text-[#FAFAFA] hover:text-[#A3E635] font-medium cursor-pointer"
+                    >
+                      Use default {item.title}
+                    </button>
                   )}
-                  <span className="font-mono tabular-nums text-slate-500 shrink-0">
-                    {rowCount} {rowCount === 1 ? 'row' : 'rows'}
-                  </span>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono tabular-nums text-[#A1A1AA]">
+                      {rowCount} {rowCount === 1 ? 'row' : 'rows'}
+                    </span>
+                    {hasContent && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          item.setter({ fileName: null, content: '' })
+                        }
+                        aria-label={`Clear ${item.title}`}
+                        className="text-[#71717A] hover:text-[#FAFAFA] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <label htmlFor={`${item.id}-text`} className="sr-only">
@@ -274,7 +352,7 @@ export function CsvUploadPanel({
                 </label>
                 <textarea
                   id={`${item.id}-text`}
-                  rows={6}
+                  rows={5}
                   value={item.slot.content}
                   onChange={(e) =>
                     item.setter({
@@ -283,7 +361,7 @@ export function CsvUploadPanel({
                     })
                   }
                   placeholder={`Paste or upload ${item.title}...`}
-                  className="w-full p-2.5 text-xs font-mono text-slate-800 bg-white border border-slate-200 rounded-lg resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="w-full flex-1 min-h-[110px] p-2.5 text-xs font-mono text-[#E4E4E7] placeholder:text-[#52525B] bg-[#09090B] border border-[#27272A] rounded-lg resize-none focus-visible:outline-none focus-visible:border-[#FAFAFA]"
                 />
               </div>
             );
@@ -291,15 +369,15 @@ export function CsvUploadPanel({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <p className="text-xs text-slate-500">
-            Duplicate session IDs, malformed values, and unknown server tiers are
-            safely skipped and logged.
+          <p className="text-xs text-[#A1A1AA]">
+            Duplicate session IDs, malformed values, and unknown server tiers
+            are safely skipped and logged.
           </p>
 
           <button
             type="submit"
             disabled={isSubmitting}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#FAFAFA] text-[#09090B] hover:bg-[#E4E4E7] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAFAFA]"
           >
             {isSubmitting ? (
               <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
